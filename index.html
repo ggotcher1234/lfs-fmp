@@ -3708,22 +3708,28 @@ This affects:
 
         // Load all settings from Supabase and restore to localStorage
         async function supabaseLoadSettings() {
-            if (!isSupabaseConfigured()) return false;
+            if (!isSupabaseConfigured()) return { ok: false, msg: 'Supabase key not configured' };
             const SETTINGS_TABLE = 'feedme_settings';
             try {
                 const res = await fetch(`${appState.supabaseUrl}/rest/v1/${SETTINGS_TABLE}?select=key,value&limit=10000`, {
                     headers: getSupabaseHeaders()
                 });
-                if (!res.ok) { debugLog(`Supabase settings load error: ${res.status}`, 'error'); return false; }
+                if (!res.ok) {
+                    let errDetail = res.status;
+                    try { const j = await res.json(); errDetail = j.message || j.hint || res.status; } catch(e) {}
+                    debugLog(`Supabase settings load error: ${errDetail}`, 'error');
+                    return { ok: false, msg: `Supabase error ${res.status}: ${errDetail}` };
+                }
                 const rows = await res.json();
                 for (const row of rows) {
                     try { localStorage.setItem(row.key, row.value); } catch(e) {}
                 }
                 debugLog(`Supabase: restored ${rows.length} settings keys`, 'success');
-                return rows.length > 0;
+                // Return ok:true even if 0 rows — empty table is valid (fresh install), not an error
+                return { ok: true, count: rows.length };
             } catch(e) {
                 debugLog(`Supabase settings load exception: ${e.message}`, 'error');
-                return false;
+                return { ok: false, msg: e.message };
             }
         }
 
@@ -3731,12 +3737,16 @@ This affects:
             if (!isSupabaseConfigured()) { showStatus('❌ Configure Supabase key first', 'error'); return; }
             if (!confirm('Restore all feeds, settings, and client list from Supabase?\n\nThis will overwrite your current local settings with the cloud version, then reload the page.')) return;
             showStatus('⏳ Restoring from Supabase...', 'info');
-            const ok = await supabaseLoadSettings();
-            if (ok) {
-                showStatus('✅ Restored! Reloading...', 'success');
-                setTimeout(() => location.reload(), 1200);
+            const result = await supabaseLoadSettings();
+            if (result.ok) {
+                if (result.count === 0) {
+                    showStatus('⚠️ Connected to Supabase but no settings found in cloud. Have you saved settings to cloud yet?', 'error');
+                } else {
+                    showStatus(`✅ Restored ${result.count} settings keys! Reloading...`, 'success');
+                    setTimeout(() => location.reload(), 1200);
+                }
             } else {
-                showStatus('❌ Restore failed — check console', 'error');
+                showStatus(`❌ Restore failed — ${result.msg}`, 'error');
             }
         }
 
