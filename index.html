@@ -5365,14 +5365,18 @@ Respond ONLY with valid JSON, no other text.`
 
 
 
-        function deleteFeed(feedId, folderName) {
+        async function deleteFeed(feedId, folderName) {
             const feed = appState.feeds.find(f => f.id === feedId);
             if (!feed) return;
 
             const feedName = feed.title || feed.url;
-            const articleCount = appState.articles.filter(a => a.feedId === feedId).length;
+            const feedArticles = appState.articles.filter(a => a.feedId === feedId);
+            const articleCount = feedArticles.length;
             
             if (!confirm(`Delete feed "${feedName}"?\n\nThis will also remove ${articleCount} article(s).`)) return;
+
+            // Capture URLs before removing from appState
+            const deletedUrls = feedArticles.map(a => a.url).filter(Boolean);
 
             appState.articles = appState.articles.filter(a => a.feedId !== feedId);
             appState.feeds = appState.feeds.filter(f => f.id !== feedId);
@@ -5384,6 +5388,28 @@ Respond ONLY with valid JSON, no other text.`
             renderArticles();
             showStatus(`Deleted feed "${feedName}"`, 'info');
             debugLog(`Deleted feed: ${feedName} from ${folderName} (${articleCount} articles removed)`, 'warn');
+
+            // Clean up from Supabase if connected
+            if (isSupabaseConfigured() && clientManager.currentClient && deletedUrls.length > 0) {
+                try {
+                    // Supabase REST supports url=in.(url1,url2,...) for batch deletes
+                    const BATCH = 200;
+                    let deleted = 0;
+                    for (let i = 0; i < deletedUrls.length; i += BATCH) {
+                        const batch = deletedUrls.slice(i, i + BATCH);
+                        const inClause = batch.map(u => encodeURIComponent(u)).join(',');
+                        const res = await fetch(
+                            `${appState.supabaseUrl}/rest/v1/${SUPABASE_TABLE}?client_id=eq.${encodeURIComponent(clientManager.currentClient)}&url=in.(${inClause})`,
+                            { method: 'DELETE', headers: getSupabaseHeaders() }
+                        );
+                        if (res.ok) deleted += batch.length;
+                        else debugLog(`Supabase feed delete batch error: ${res.status}`, 'warn');
+                    }
+                    debugLog(`Supabase: removed ${deleted} articles for feed "${feedName}"`, 'success');
+                } catch(e) {
+                    debugLog(`Supabase feed delete error: ${e.message}`, 'error');
+                }
+            }
         }
 
         // ---- Folder Context Menu ----
